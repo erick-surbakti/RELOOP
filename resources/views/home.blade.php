@@ -2626,7 +2626,7 @@ function appendMessage(msg, animate = true) {
     let productSnippet = '';
     if (msg.product) {
         productSnippet = `
-            <div class="rl-msg-product-snippet" onclick="openProduct(${JSON.stringify(msg.product).replace(/"/g, '&quot;')})">
+            <div class="rl-msg-product-snippet" onclick="openProductModal(${msg.product.id})">
                 ${msg.product.image
                     ? `<img src="${msg.product.image}" alt="${escHtml(msg.product.title)}">`
                     : '<i class="fa-solid fa-shirt" style="color:var(--text3);font-size:14px;width:28px;text-align:center;"></i>'}
@@ -3077,56 +3077,78 @@ setInterval(async () => {
 
 <script>
 
-/* ====================== BUY NOW FUNCTION ====================== */
+/* =========================
+   PRODUCT + CART FIXED
+========================= */
+function fallbackImage(name = 'Product') {
+    return `https://placehold.co/600x800/1a1a18/e8e8e8?text=${encodeURIComponent(name)}`;
+}
+
+function normalizeImagePath(img, name = 'Product') {
+    if (!img || String(img).trim() === '') {
+        return fallbackImage(name);
+    }
+
+    img = String(img).trim();
+
+    if (img.startsWith('http://') || img.startsWith('https://') || img.startsWith('data:image/')) {
+        return img;
+    }
+
+    if (img.startsWith('/storage/') || img.startsWith('/images/') || img.startsWith('/uploads/')) {
+        return img;
+    }
+
+    return `/storage/${img.replace(/^\/+/, '')}`;
+}
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 function buyNow(productId) {
     if (!productId) {
-        alert("Produk tidak ditemukan");
+        showToast('Produk tidak ditemukan', 'error');
         return;
     }
-    // Redirect to checkout with product_id
-    window.location.href = `/checkout?product_id=${productId}`;
+
+    window.location.href = `{{ route('checkout') }}?product_id=${productId}`;
 }
 
-/* Also improve modal Buy Now button to be more reliable */
-function addBuyNowToModal() {
-    const modal = document.getElementById('productModal');
-    if (!modal) return;
-
-    // Make sure Buy Now button in modal is clickable
-    const buyNowBtn = modal.querySelector('button[onclick*="buyNow"]');
-    if (buyNowBtn) {
-        buyNowBtn.addEventListener('click', function(e) {
-            e.stopImmediatePropagation();
-            const id = currentProduct ? currentProduct.id : null;
-            if (id) buyNow(id);
-        });
-    }
-}
-
-/* ═══ REAL PRODUCTS FROM LARAVEL (Step 1 - No cache clear needed) ═══ */
-/* ═══ REAL PRODUCTS FROM LARAVEL - FINAL CORRECT MAPPING ═══ */
 let rawProducts = @json($products) || [];
-
 if (!Array.isArray(rawProducts)) {
     rawProducts = rawProducts ? [rawProducts] : [];
 }
 
-let products = rawProducts.map(p => ({
-    id:          p.id || 0,
-    name:        p.title || p.name || 'Untitled Product',
-    price:       parseFloat(p.price || 0),
-    image:       p.image ? `/storage/${p.image}` : 'https://images.unsplash.com/photo-1542272604-787c3835535d?auto=format&fit=crop&q=80&w=600',
-    condition:   p.condition || 'Good',
-    size:        p.size || 'M',
-    brand:       p.brand || 'Unknown',
-    category:    (p.category || 'tops').toLowerCase(),
-    description: p.description || '',
-    stock:       p.is_sold == false || p.is_sold === 0 || p.stock === true,   // safer check
-    user_id:     p.user_id || p.user?.id,
-    seller_name: p.seller_name || (p.user ? p.user.name : 'Unknown Seller')
-}));
+let products = rawProducts.map(p => {
+    const name = p.title || p.name || 'Untitled Product';
+    const soldFlag = p.is_sold === true || p.is_sold === 1 || p.is_sold === '1';
+    const stockValue = typeof p.stock === 'number' ? p.stock : null;
 
-console.log('✅ Final loaded products:', products);
+    return {
+        id: p.id || 0,
+        name,
+        title: name,
+        price: parseFloat(p.price || 0),
+        image: normalizeImagePath(p.image || p.image_url || p.photo || p.thumbnail, name),
+        condition: p.condition || 'Good',
+        size: p.size || 'M',
+        brand: p.brand || 'Unknown',
+        category: String(p.category || 'tops').toLowerCase(),
+        description: p.description || '',
+        stock: soldFlag ? false : (stockValue === null ? true : stockValue > 0),
+        user_id: p.user_id || p.user?.id || null,
+        seller_name: p.seller_name || (p.user ? p.user.name : 'Unknown Seller')
+    };
+});
+
+console.log('✅ Final normalized products:', products);
 
 let state = {
     cart: JSON.parse(localStorage.getItem('rl_cart')) || [],
@@ -3159,9 +3181,14 @@ function updateCounts() {
     const wn = state.wishlist.length;
     const cc = document.getElementById('cartCount');
     const wc = document.getElementById('wishlistCount');
-    cc.textContent = cn; wc.textContent = wn;
-    cc.classList.toggle('visible', cn > 0);
-    wc.classList.toggle('visible', wn > 0);
+    if (cc) {
+        cc.textContent = cn;
+        cc.classList.toggle('visible', cn > 0);
+    }
+    if (wc) {
+        wc.textContent = wn;
+        wc.classList.toggle('visible', wn > 0);
+    }
 }
 
 /* ═══ MOBILE DRAWER ═══ */
@@ -3191,7 +3218,6 @@ function closeSell()    { closeSidebar('sellPanel','backdropSell'); }
 function openChat()    { openSidebar('chatPanel','backdropChat'); loadContacts(); }
 function closeMsgPanel() { closeSidebar('chatPanel','backdropChat'); }
 function closeChat() {
-    // Reset ke contacts view dulu kalau sedang di conversation
     const convoView = document.getElementById('rlConvoView');
     const contactsView = document.getElementById('rlContactsView');
     if (convoView && convoView.style.display === 'flex') {
@@ -3244,11 +3270,11 @@ function doSearch() {
     if (!res.length) { rd.innerHTML = `<p style="font-family:var(--mono);font-size:11px;color:var(--text3);text-align:center;padding:20px;">No results found.</p>`; return; }
     rd.innerHTML = res.map(p => `
         <div class="search-result" onclick="openProductModal(${p.id});closeSearch()">
-            <img src="${p.image}" alt="${p.name}" style="border-radius:1px;">
+            <img src="${p.image}" alt="${escapeHtml(p.name)}" style="border-radius:1px;" onerror="this.onerror=null;this.src='${fallbackImage('Search')}';">
             <div>
-                <div class="search-result-name">${p.name}</div>
+                <div class="search-result-name">${escapeHtml(p.name)}</div>
                 <div class="search-result-price">Rp ${p.price.toLocaleString('id-ID')}</div>
-                <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:2px;">${p.size} · ${p.condition}</div>
+                <div style="font-family:var(--mono);font-size:9px;color:var(--text3);margin-top:2px;">${escapeHtml(p.size)} · ${escapeHtml(p.condition)}</div>
             </div>
         </div>`).join('');
 }
@@ -3269,7 +3295,7 @@ function getFiltered() {
     let r = products.filter(p =>
         (state.filters.category === 'all' || p.category === state.filters.category) &&
         (state.filters.size === 'all' || p.size === state.filters.size) &&
-        (state.filters.condition === 'all' || p.condition.toLowerCase().replace(' ','-') === state.filters.condition) &&
+        (state.filters.condition === 'all' || p.condition.toLowerCase().replace(/\s+/g,'-') === state.filters.condition) &&
         (p.price >= state.filters.minPrice && p.price <= state.filters.maxPrice)
     );
     if (state.sort === 'price-low') r.sort((a,b) => a.price - b.price);
@@ -3295,9 +3321,12 @@ function renderProducts() {
     grid.innerHTML = '';
     rc.textContent = `${filtered.length} item${filtered.length !== 1 ? 's' : ''}`;
     if (!filtered.length) {
-        empty.style.display = 'flex'; grid.style.display = 'none'; return;
+        empty.style.display = 'flex';
+        grid.style.display = 'none';
+        return;
     }
-    empty.style.display = 'none'; grid.style.display = 'grid';
+    empty.style.display = 'none';
+    grid.style.display = 'grid';
     filtered.forEach((p, i) => {
         const inWl = state.wishlist.some(w => w.id === p.id);
         const el = document.createElement('div');
@@ -3305,32 +3334,31 @@ function renderProducts() {
         el.style.animationDelay = `${i * 40}ms`;
         el.innerHTML = `
             <div class="product-img-wrap" onclick="openProductModal(${p.id})">
-                <img class="product-img" src="${p.image}" alt="${p.name}" loading="lazy">
+                <img class="product-img" src="${p.image}" alt="${escapeHtml(p.name)}" loading="lazy" onerror="this.onerror=null;this.src='${fallbackImage('Image Error')}';">
                 <div class="product-condition ${p.stock ? condClass(p.condition) : 'cond-sold'}">
-                    ${p.stock ? p.condition : 'Sold Out'}
+                    ${p.stock ? escapeHtml(p.condition) : 'Sold Out'}
                 </div>
                 <button class="product-wl-btn ${inWl ? 'active' : ''}" onclick="event.stopPropagation();toggleWl(${p.id})">
                     <i class="${inWl ? 'fa-solid' : 'fa-regular'} fa-heart"></i>
                 </button>
                 ${p.stock ? `
-    <div class="product-cart-overlay" style="display:flex;gap:8px;">
-        <button class="product-cart-btn" onclick="event.stopPropagation();addToCart(${p.id});" style="flex:1;">
-            <i class="fa-solid fa-bag-shopping"></i> Add to Cart
-        </button>
-        <button onclick="event.stopImmediatePropagation(); buyNow(${p.id})"
-                style="background:#000;color:#fff;border:1px solid var(--gold);font-family:var(--mono);font-size:11px;letter-spacing:0.15em;padding:14px 24px;border-radius:1px;">
-            BUY NOW
-        </button>
-    </div>` : `
-    <div class="product-sold-overlay">
-        <span class="sold-label">Sold Out</span>
-    </div>`}
+                <div class="product-cart-overlay" style="display:flex;gap:8px;">
+                    <button class="product-cart-btn" onclick="event.stopPropagation();addToCart(${p.id});" style="flex:1;">
+                        <i class="fa-solid fa-bag-shopping"></i> Add to Cart
+                    </button>
+                    <button onclick="event.stopPropagation();buyNow(${p.id})" style="background:#000;color:#fff;border:1px solid var(--gold);font-family:var(--mono);font-size:11px;letter-spacing:0.15em;padding:14px 24px;border-radius:1px;cursor:pointer;">
+                        BUY NOW
+                    </button>
+                </div>` : `
+                <div class="product-sold-overlay">
+                    <span class="sold-label">Sold Out</span>
+                </div>`}
             </div>
             <div class="product-info">
-                <div class="product-name" onclick="openProductModal(${p.id})">${p.name}</div>
+                <div class="product-name" onclick="openProductModal(${p.id})">${escapeHtml(p.name)}</div>
                 <div class="product-meta">
                     <span class="product-price">Rp ${p.price.toLocaleString('id-ID')}</span>
-                    <span class="product-brand">${p.brand}</span>
+                    <span class="product-brand">${escapeHtml(p.brand)}</span>
                 </div>
             </div>`;
         grid.appendChild(el);
@@ -3342,7 +3370,8 @@ function addToCart(id) {
     const ex = state.cart.find(i => i.id === id);
     if (ex) ex.qty++;
     else state.cart.push({id, qty:1});
-    save(); renderCart();
+    save();
+    renderCart();
     showToast('Added to cart', 'success');
 }
 
@@ -3351,25 +3380,28 @@ function updateQty(id, delta) {
     if (!item) return;
     item.qty += delta;
     if (item.qty <= 0) state.cart = state.cart.filter(i => i.id !== id);
-    save(); renderCart();
+    save();
+    renderCart();
 }
 
 function renderCart() {
     const c = document.getElementById('cartItems');
     if (!state.cart.length) {
         c.innerHTML = `<div class="cart-empty"><i class="fa-solid fa-bag-shopping"></i><p>Your cart is empty</p></div>`;
-        document.getElementById('cartTotal').textContent = 'Rp 0'; return;
+        document.getElementById('cartTotal').textContent = 'Rp 0';
+        return;
     }
     let total = 0;
     c.innerHTML = state.cart.map(item => {
-        const p = products.find(x => x.id === item.id); if (!p) return '';
+        const p = products.find(x => x.id === item.id);
+        if (!p) return '';
         total += p.price * item.qty;
         return `<div class="cart-item">
-            <img class="cart-item-img" src="${p.image}" alt="${p.name}">
+            <img class="cart-item-img" src="${p.image}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='${fallbackImage('Cart')}';">
             <div class="cart-item-info">
                 <div>
-                    <div class="cart-item-name">${p.name}</div>
-                    <div class="cart-item-meta">${p.size} · ${p.condition}</div>
+                    <div class="cart-item-name">${escapeHtml(p.name)}</div>
+                    <div class="cart-item-meta">${escapeHtml(p.size)} · ${escapeHtml(p.condition)}</div>
                 </div>
                 <div class="cart-item-bottom">
                     <div class="cart-qty">
@@ -3390,18 +3422,13 @@ function checkout() {
         showToast('Keranjang Anda kosong', 'error');
         return;
     }
-
-    // For now, we send only the first item (since your current checkout supports 1 product)
     const firstItem = state.cart[0];
-    const productId = firstItem.id;
-
-    showToast('Mengarahkan ke checkout...', 'success');
-    
-    // Close cart and redirect
-    setTimeout(() => {
-        closeCart();
-        window.location.href = `/checkout?product_id=${productId}`;
-    }, 800);
+    if (!firstItem || !firstItem.id) {
+        showToast('Produk checkout tidak valid', 'error');
+        return;
+    }
+    closeCart();
+    window.location.href = `{{ route('checkout') }}?product_id=${firstItem.id}`;
 }
 
 /* ═══ WISHLIST ═══ */
@@ -3415,14 +3442,16 @@ function toggleWl(id) {
 function renderWishlist() {
     const c = document.getElementById('wishlistItems');
     if (!state.wishlist.length) {
-        c.innerHTML = `<div class="wl-empty"><i class="fa-regular fa-heart"></i><p>Your wishlist is empty</p></div>`; return;
+        c.innerHTML = `<div class="wl-empty"><i class="fa-regular fa-heart"></i><p>Your wishlist is empty</p></div>`;
+        return;
     }
     c.innerHTML = state.wishlist.map(item => {
-        const p = products.find(x => x.id === item.id); if (!p) return '';
+        const p = products.find(x => x.id === item.id);
+        if (!p) return '';
         return `<div class="wl-item">
-            <img class="wl-item-img" src="${p.image}" alt="${p.name}">
+            <img class="wl-item-img" src="${p.image}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='${fallbackImage('Wishlist')}';">
             <div class="wl-item-info">
-                <div class="wl-item-name">${p.name}</div>
+                <div class="wl-item-name">${escapeHtml(p.name)}</div>
                 <div class="wl-item-price">Rp ${p.price.toLocaleString('id-ID')}</div>
                 <div class="wl-item-actions">
                     ${p.stock ? `<button class="wl-to-cart" onclick="addToCart(${p.id})"><i class="fa-solid fa-bag-shopping"></i> Add to Cart</button>` : '<span style="font-family:var(--mono);font-size:10px;color:var(--red);">Sold Out</span>'}
@@ -3435,30 +3464,40 @@ function renderWishlist() {
 
 /* ═══ PRODUCT MODAL ═══ */
 function openProductModal(id) {
-        
-    setTimeout(addBuyNowToModal, 100);
-    currentProduct = products.find(p => p.id === id); if (!currentProduct) return;
-    document.getElementById('modalImg').src = currentProduct.image;
+    currentProduct = products.find(p => p.id === id);
+    if (!currentProduct) return;
+
+    const modalImg = document.getElementById('modalImg');
+    modalImg.src = currentProduct.image;
+    modalImg.onerror = function () {
+        this.onerror = null;
+        this.src = fallbackImage(currentProduct.name);
+    };
+
     document.getElementById('modalTitle').textContent = currentProduct.name;
     document.getElementById('modalPrice').textContent = 'Rp ' + currentProduct.price.toLocaleString('id-ID');
     document.getElementById('modalCondition').textContent = currentProduct.condition;
     document.getElementById('modalSize').textContent = currentProduct.size;
     document.getElementById('modalBrand').textContent = currentProduct.brand;
     document.getElementById('modalDesc').textContent = currentProduct.description || 'No description available.';
+
     const badge = document.getElementById('modalBadge');
     if (!currentProduct.stock) badge.innerHTML = `<span class="product-condition cond-sold">Sold Out</span>`;
-    else badge.innerHTML = `<span class="product-condition ${condClass(currentProduct.condition)}">${currentProduct.condition}</span>`;
+    else badge.innerHTML = `<span class="product-condition ${condClass(currentProduct.condition)}">${escapeHtml(currentProduct.condition)}</span>`;
+
     const addBtn = document.getElementById('modalAddBtn');
     addBtn.disabled = !currentProduct.stock;
     addBtn.innerHTML = currentProduct.stock ? '<i class="fa-solid fa-bag-shopping"></i> Add to Cart' : 'Sold Out';
+
     const wlBtn = document.getElementById('modalWlBtn');
     const inWl = state.wishlist.some(i => i.id === currentProduct.id);
     wlBtn.classList.toggle('active', inWl);
-    // Show/hide Ask Seller button
-const askBtn = document.getElementById('modalAskSellerBtn');
-if (askBtn) {
-    askBtn.style.display = (currentProduct.user_id && currentProduct.user_id !== RL_AUTH_ID) ? 'flex' : 'none';
-}
+
+    const askBtn = document.getElementById('modalAskSellerBtn');
+    if (askBtn) {
+        askBtn.style.display = (currentProduct.user_id && currentProduct.user_id !== RL_AUTH_ID) ? 'flex' : 'none';
+    }
+
     document.getElementById('productModal').classList.add('open');
     document.body.classList.add('no-scroll');
 }
@@ -3497,8 +3536,10 @@ let debTimer;
 function debounceFilter() {
     clearTimeout(debTimer);
     debTimer = setTimeout(() => {
-        state.filters.minPrice = parseInt(document.getElementById('minPrice').value)||0;
-        state.filters.maxPrice = parseInt(document.getElementById('maxPrice').value)||Infinity;
+        const min = parseInt(document.getElementById('minPrice').value, 10);
+        const max = parseInt(document.getElementById('maxPrice').value, 10);
+        state.filters.minPrice = Number.isNaN(min) ? 0 : min;
+        state.filters.maxPrice = Number.isNaN(max) ? Infinity : max;
         renderProducts();
     }, 400);
 }
@@ -5050,7 +5091,7 @@ function viewProductFromRec(productId) {
     // Try to find and open the product in the main grid
     const product = products.find(p => p.id === productId);
     if (product) {
-        setTimeout(() => openProduct(product), 300);
+        setTimeout(() => openProductModal(product.id), 300);
     }
 }
 </script>

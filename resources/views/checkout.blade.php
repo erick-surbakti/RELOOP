@@ -281,6 +281,7 @@
         <div class="form-col">
             <form action="{{ route('checkout.store') }}" method="POST">
                 @csrf
+                <input type="hidden" name="product_id" value="{{ $items[0]['id'] }}">
 
                 <h2 class="section-title">Informasi Pengiriman</h2>
                 <input type="text" name="name" placeholder="Nama Lengkap" required>
